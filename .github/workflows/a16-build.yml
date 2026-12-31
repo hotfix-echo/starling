@@ -145,7 +145,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="a16-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "A16 build ${GITHUB_RUN_NUMBER}" \
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --title "A16 build ${GITHUB_RUN_NUMBER}" \
             --notes "Custom arm64 build for a Galaxy A16 (Helio G99, Mali-G57 MC2) on top of Horizon Android v0.7.8: Vulkan / GPU batching as the default backend, 75% client resolution scale as the default, Super Performance Mode on, launcher and in-game animations off. Every setting stays adjustable in the app." \
             dist/*.apk dist/SHA256SUMS.txt dist/BUILD.json
       - name: Remove signing key
