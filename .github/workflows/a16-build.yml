@@ -24,7 +24,7 @@ jobs:
       - name: Apply A16 defaults
         run: |
           python3 - <<'PY'
-          import pathlib, sys
+          import pathlib, subprocess, sys
           root = pathlib.Path('.')
           def edit(path, old, new, count=1):
               p = root / path
@@ -40,32 +40,37 @@ jobs:
                "impl Default for RenderScale {\n    fn default() -> Self {\n        Self(75)\n    }\n}")
 
           edit('crates/horizon-client/src/android/catalog.rs',
-               "pub enum RendererMode {\n    Vulkan,\n    OpenGl,\n    #[default]\n    VulkanCompatibility,\n}",
-               "pub enum RendererMode {\n    #[default]\n    Vulkan,\n    OpenGl,\n    VulkanCompatibility,\n}")
-
-          edit('crates/horizon-client/src/android/catalog.rs',
                "        config.name = truncate_player_name(&config.name);",
-               "        // A16 build: baked first-run defaults.\n"
-               "        let a16_marker = home.join(\"a16-defaults-v1\");\n"
+               "        // A16 build: baked first-run launcher defaults. Safe path only.\n"
+               "        let a16_marker = home.join(\"a16-defaults-v2\");\n"
                "        if !a16_marker.exists() {\n"
-               "            config.renderer = RendererMode::Vulkan;\n"
                "            config.render_scale = crate::display::RenderScale::new(75);\n"
-               "            config.super_perf_mode = true;\n"
+               "            config.super_perf_mode = false;\n"
                "            config.battery_perf_mode = false;\n"
                "            config.max_fps_mode = false;\n"
                "            config.disable_launcher_animations = true;\n"
                "            config.disable_game_animations = true;\n"
-               "            let game = config.game_home(home);\n"
-               "            let options_path = game.join(\"options.txt\");\n"
-               "            let mut game_settings = horizon_client::settings::Settings::load(&options_path);\n"
-               "            game_settings.vsync = true;\n"
-               "            let _ = std::fs::create_dir_all(&game);\n"
-               "            let _ = game_settings.save(&options_path);\n"
                "            let _ = std::fs::write(&a16_marker, b\"1\");\n"
                "            let _ = config.save(home);\n"
                "        }\n"
                "        config.name = truncate_player_name(&config.name);")
 
+          edit('crates/horizon-client/src/android/catalog.rs',
+               "        settings.horizon.cave_culling = true;",
+               "        if !home.join(\"a16-game-v2\").exists() {\n"
+               "            settings.render_distance = settings.render_distance.min(8);\n"
+               "            settings.simulation_distance = settings.simulation_distance.min(6);\n"
+               "            settings.clouds = \"false\".into();\n"
+               "            settings.particles = 2;\n"
+               "            settings.entity_shadows = false;\n"
+               "            settings.cutout_leaves = false;\n"
+               "            settings.smooth_lighting = false;\n"
+               "            settings.menu_blur = 0;\n"
+               "            settings.graphics_preset = \"fast\".into();\n"
+               "            settings.vsync = true;\n"
+               "            let _ = std::fs::write(home.join(\"a16-game-v2\"), b\"1\");\n"
+               "        }\n"
+               "        settings.horizon.cave_culling = true;")
 
           edit('tools/android_prepare.py',
                "    lab.download(entry['url'], manifest_path, entry['sha1'])",
@@ -76,7 +81,6 @@ jobs:
                "        lab.download(entry['url'], manifest_path, entry['sha1'])")
 
           print('--- diff ---')
-          import subprocess
           subprocess.run(['git', 'diff'], check=False)
           PY
       - name: Restore signing identity
@@ -127,26 +131,26 @@ jobs:
           from pathlib import Path
           out = Path('dist'); out.mkdir()
           sha = os.environ['GITHUB_SHA']
-          name = 'Horizon-Android-A16-%s-arm64-v8a.apk' % sha[:12]
+          name = 'Horizon-Android-A16-v2-%s-arm64-v8a.apk' % sha[:12]
           apk = out / name
           shutil.copyfile(Path('.local/android/apk/arm64-v8a/horizon-android-public.apk'), apk)
           (out / 'SHA256SUMS.txt').write_text(hashlib.sha256(apk.read_bytes()).hexdigest() + '  ' + name + '\n')
-          (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': 'arm64-v8a', 'profile': 'release', 'package': 'dev.horizon.android.dev', 'run': 'https://github.com/%s/actions/runs/%s' % (os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_RUN_ID'])}, indent=2) + '\n')
+          (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': 'arm64-v8a', 'profile': 'release', 'package': 'dev.horizon.android.dev', 'variant': 'a16-v2-safe', 'run': 'https://github.com/%s/actions/runs/%s' % (os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_RUN_ID'])}, indent=2) + '\n')
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: horizon-a16-arm64
+          name: horizon-a16-v2-arm64
           path: dist/
           if-no-files-found: error
           retention-days: 14
-      - name: Attach APK to a release
+      - name: Attach APK to a draft release
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag="a16-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --title "A16 build ${GITHUB_RUN_NUMBER}" \
-            --notes "Custom arm64 build for a Galaxy A16 (Helio G99, Mali-G57 MC2) on top of Horizon Android v0.7.8: Vulkan / GPU batching as the default backend, 75% client resolution scale as the default, Super Performance Mode on, launcher and in-game animations off. Every setting stays adjustable in the app." \
+          tag="a16-v2-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --title "A16 build v2 ${GITHUB_RUN_NUMBER}" \
+            --notes "Custom arm64 build for a Galaxy A16 (Helio G99, Mali-G57 MC2) on top of Horizon Android v0.7.8. Safe defaults: Vulkan / compatibility backend, 75% client resolution scale, performance game settings, launcher and in-game animations off. Vulkan / GPU batching stays available as a setting." \
             dist/*.apk dist/SHA256SUMS.txt dist/BUILD.json
       - name: Remove signing key
         if: always()
