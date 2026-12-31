@@ -1,0 +1,133 @@
+name: A16 build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/ci-target
+      HORIZON_TELEMETRY_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: starling-client/starling
+          ref: v0.7.8
+          persist-credentials: false
+      - name: Apply A16 defaults
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          root = pathlib.Path('.')
+          def edit(path, old, new, count=1):
+              p = root / path
+              text = p.read_text(encoding='utf-8')
+              found = text.count(old)
+              if found != count:
+                  sys.exit('%s: expected %d match(es), found %d' % (path, count, found))
+              p.write_text(text.replace(old, new), encoding='utf-8')
+              print('patched ' + path)
+
+          edit('crates/horizon-client/src/android/display.rs',
+               "impl Default for RenderScale {\n    fn default() -> Self {\n        Self(100)\n    }\n}",
+               "impl Default for RenderScale {\n    fn default() -> Self {\n        Self(75)\n    }\n}")
+
+          edit('crates/horizon-client/src/android/catalog.rs',
+               "pub enum RendererMode {\n    Vulkan,\n    OpenGl,\n    #[default]\n    VulkanCompatibility,\n}",
+               "pub enum RendererMode {\n    #[default]\n    Vulkan,\n    OpenGl,\n    VulkanCompatibility,\n}")
+
+          edit('crates/horizon-client/src/android/catalog.rs',
+               "        config.name = truncate_player_name(&config.name);",
+               "        // A16 build: baked first-run defaults.\n"
+               "        let a16_marker = home.join(\"a16-defaults-v1\");\n"
+               "        if !a16_marker.exists() {\n"
+               "            config.renderer = RendererMode::Vulkan;\n"
+               "            config.render_scale = crate::display::RenderScale::new(75);\n"
+               "            config.super_perf_mode = true;\n"
+               "            config.battery_perf_mode = false;\n"
+               "            config.max_fps_mode = false;\n"
+               "            config.disable_launcher_animations = true;\n"
+               "            config.disable_game_animations = true;\n"
+               "            let _ = std::fs::write(&a16_marker, b\"1\");\n"
+               "            let _ = config.save(home);\n"
+               "        }\n"
+               "        config.name = truncate_player_name(&config.name);")
+
+          edit('crates/horizon-client/src/android/catalog.rs',
+               "            settings.horizon.upload_budget_kib = 1536;",
+               "            settings.horizon.upload_budget_kib = 1536;\n            settings.vsync = true;")
+
+          print('--- diff ---')
+          import subprocess
+          subprocess.run(['git', 'diff'], check=False)
+          PY
+      - name: Restore signing identity
+        env:
+          DEV_KEYSTORE: ${{ secrets.ANDROID_DEV_KEYSTORE_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          value = os.environ.get('DEV_KEYSTORE', '')
+          if not value:
+              raise SystemExit('ANDROID_DEV_KEYSTORE_BASE64 secret is not set')
+          path = Path('.local/android/debug.keystore')
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_bytes(base64.b64decode(value, validate=True))
+          path.chmod(0o600)
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+      - name: Install Android toolchain
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          fi
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          rustup show
+          rustup target add aarch64-linux-android
+      - name: Prepare engine inputs
+        run: python3 tools/android_prepare.py --java-home "$JAVA_HOME"
+      - name: Build arm64 dev APK
+        run: |
+          python3 tools/android_build.py --abi arm64-v8a --public --profile release \
+            --sdk "$ANDROID_HOME" --java-home "$JAVA_HOME_17_X64" --gradle "$(command -v gradle)" \
+            --ndk-version 28.2.13676358 --build-tools-version 35.0.0 \
+            --dev-build "${GITHUB_RUN_NUMBER}.${GITHUB_SHA:0:12}" \
+            --dev-version-code "$((1000 + GITHUB_RUN_NUMBER))"
+      - name: Collect APK
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+          out = Path('dist'); out.mkdir()
+          sha = os.environ['GITHUB_SHA']
+          name = 'Horizon-Android-A16-%s-arm64-v8a.apk' % sha[:12]
+          apk = out / name
+          shutil.copyfile(Path('.local/android/apk/arm64-v8a/horizon-android-public.apk'), apk)
+          (out / 'SHA256SUMS.txt').write_text(hashlib.sha256(apk.read_bytes()).hexdigest() + '  ' + name + '\n')
+          (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': 'arm64-v8a', 'profile': 'release', 'package': 'dev.horizon.android.dev', 'run': 'https://github.com/%s/actions/runs/%s' % (os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_RUN_ID'])}, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-a16-arm64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove signing key
+        if: always()
+        run: rm -f .local/android/debug.keystore
