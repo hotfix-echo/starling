@@ -55,14 +55,17 @@ jobs:
                "            config.max_fps_mode = false;\n"
                "            config.disable_launcher_animations = true;\n"
                "            config.disable_game_animations = true;\n"
+               "            let game = config.game_home(home);\n"
+               "            let options_path = game.join(\"options.txt\");\n"
+               "            let mut game_settings = horizon_client::settings::Settings::load(&options_path);\n"
+               "            game_settings.vsync = true;\n"
+               "            let _ = std::fs::create_dir_all(&game);\n"
+               "            let _ = game_settings.save(&options_path);\n"
                "            let _ = std::fs::write(&a16_marker, b\"1\");\n"
                "            let _ = config.save(home);\n"
                "        }\n"
                "        config.name = truncate_player_name(&config.name);")
 
-          edit('crates/horizon-client/src/android/catalog.rs',
-               "            settings.horizon.upload_budget_kib = 1536;",
-               "            settings.horizon.upload_budget_kib = 1536;\n            settings.vsync = true;")
 
           print('--- diff ---')
           import subprocess
