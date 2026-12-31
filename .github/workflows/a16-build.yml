@@ -67,6 +67,14 @@ jobs:
                "        config.name = truncate_player_name(&config.name);")
 
 
+          edit('tools/android_prepare.py',
+               "    lab.download(entry['url'], manifest_path, entry['sha1'])",
+               "    pinned_manifest_sha1 = pins.get('manifest_sha1')\n"
+               "    if pinned_manifest_sha1:\n"
+               "        lab.download(f\"https://piston-meta.mojang.com/v1/packages/{pinned_manifest_sha1}/{version}.json\", manifest_path, pinned_manifest_sha1)\n"
+               "    else:\n"
+               "        lab.download(entry['url'], manifest_path, entry['sha1'])")
+
           print('--- diff ---')
           import subprocess
           subprocess.run(['git', 'diff'], check=False)
